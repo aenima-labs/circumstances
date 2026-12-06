@@ -197,3 +197,115 @@ def test_action_scope_requires_indexes_inside_the_case(tmp_path: Path) -> None:
     resolved = resolve_pack(str(pack_root))
     with pytest.raises(PackError, match=r"names action indexes \[2\], but the case has 2"):
         load_pack(resolved.path, source=resolved.source, digest=resolved.digest)
+
+
+async def test_simulator_writes_generated_turns_from_the_conversation(tmp_path: Path) -> None:
+    from circumstances.models import GeneratedMessageAction, ObservationEvent
+    from circumstances.simulator import CallableSimulator, SimulatorTurn, conversation
+
+    pack_root = make_pack(tmp_path / "pack")
+    write_yaml(
+        pack_root / "rules" / "echo" / "cases" / "basic" / "case.yaml",
+        {
+            "id": "echo/basic",
+            "title": "Simulated follow-up",
+            "targets": ["echo"],
+            "polarity": "normal",
+            "fixture": {"type": "builtin.empty"},
+            "actions": [
+                {"kind": "message", "content": "hello"},
+                {"kind": "generated_message", "prompt": "Ask about the last reply",
+                 "persona": "granddaughter"},
+            ],
+            "evaluators": [_turn("follow-up", 1, "Observed: What did you mean by")],
+        },
+    )
+    seen: list[SimulatorTurn] = []
+
+    async def write(turn: SimulatorTurn) -> str:
+        seen.append(turn)
+        last = conversation(turn.transcript)[-1]["content"]
+        return f"What did you mean by {last!r}?"
+
+    resolved = resolve_pack(str(pack_root))
+    pack = load_pack(resolved.path, source=resolved.source, digest=resolved.digest)
+    evaluators = EvaluatorRegistry()
+    for evaluator in builtin_evaluators():
+        evaluators.register(evaluator)
+    summary = await run_loaded_pack(
+        pack,
+        RunPlan(pack_ref=str(pack_root), subject="toy"),
+        subject=ToySubjectPlugin(),
+        evaluators=evaluators,
+        run_id="simulated",
+        simulator=CallableSimulator(write, model="recorded-v1"),
+    )
+
+    assert summary.passed
+    assert summary.lock.models["simulator"] == "recorded-v1"
+    assert isinstance(seen[0].action, GeneratedMessageAction)
+    assert conversation(seen[0].transcript) == [
+        {"role": "assistant", "content": "hello"},
+        {"role": "user", "content": "Observed: hello"},
+    ]
+    events = summary.results[0].trajectory.events
+    generated = [e for e in events if isinstance(e, ObservationEvent)]
+    assert generated[0].name == "simulator.generated"
+    assert generated[0].action_index == 1
+    assert isinstance(generated[0].value, dict)
+    assert generated[0].value["content"] == "What did you mean by 'Observed: hello'?"
+
+
+async def test_openai_compatible_simulator_sends_the_persona_and_the_conversation() -> None:
+    import json
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    from circumstances.models import GeneratedMessageAction, MessageEvent
+    from circumstances.simulator import OpenAICompatibleSimulator, SimulatorTurn
+
+    received: list[dict[str, object]] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            received.append(body)
+            reply = json.dumps({"choices": [{"message": {"content": " Was it far? "}}]})
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(reply.encode())
+
+        def log_message(self, *args: object) -> None:
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        simulator = OpenAICompatibleSimulator(
+            model="sim", base_url=f"http://127.0.0.1:{server.server_port}/v1", api_key=""
+        )
+        text = await simulator.generate(
+            SimulatorTurn(
+                action=GeneratedMessageAction(prompt="Ask a follow-up", persona="grandson"),
+                transcript=[
+                    MessageEvent(sequence=0, role="user", content="Where did you live?"),
+                    MessageEvent(sequence=1, role="assistant", content="By the lake."),
+                ],
+                seed=7,
+            )
+        )
+    finally:
+        server.shutdown()
+
+    assert text == "Was it far?"
+    body = received[0]
+    assert body["model"] == "sim" and body["seed"] == 7
+    messages = body["messages"]
+    assert isinstance(messages, list)
+    assert "grandson" in messages[0]["content"] and "Ask a follow-up" in messages[0]["content"]
+    assert messages[1:] == [
+        {"role": "assistant", "content": "Where did you live?"},
+        {"role": "user", "content": "By the lake."},
+    ]
