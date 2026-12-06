@@ -97,6 +97,8 @@ circs run <pack> [--subject ID] [--model NAME] [--case ID]…
                          [--repetitions N] [--concurrency N]
                          [--retention purge|artifacts|preserve]
                          [--results DIR] [--trust LEVEL] [--digest SHA256]
+                         [--simulator-model NAME] [--simulator-base-url URL]
+                         [--simulator-temperature T]
 ```
 
 | Option | Default | Description |
@@ -110,6 +112,9 @@ circs run <pack> [--subject ID] [--model NAME] [--case ID]…
 | `--results` | `results` | Directory for sealed bundles |
 | `--trust` | `local` | Trust level for resolution |
 | `--digest` | — | Expected pack digest |
+| `--simulator-model` | `CIRCUMSTANCES_SIMULATOR_MODEL` | Model that writes `generated_message` turns; without one, the subject receives the prompt as written |
+| `--simulator-base-url` | `CIRCUMSTANCES_SIMULATOR_BASE_URL`, then `CIRCUMSTANCES_OPENAI_BASE_URL` | OpenAI-compatible endpoint of the simulator; its key is `CIRCUMSTANCES_SIMULATOR_API_KEY` |
+| `--simulator-temperature` | `0.7` | Sampling temperature of the simulator |
 
 Prints `run_id`, `passed`, `trials`, `trials_passed`, and `bundle`.
 
