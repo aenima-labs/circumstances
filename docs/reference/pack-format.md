@@ -211,6 +211,33 @@ exercised without a model.
 `smoke.*` types must use `tier: smoke`, and `tier: smoke` is reserved for
 `smoke.*` types.
 
+### Grading one turn
+
+An evaluator with `scope: action` grades only the events the subject produced
+while the runner executed the actions listed in `action_indexes` (counted
+from 0 in the case's `actions`). Use it for multi-turn cases where each user
+line has its own expectation:
+
+```yaml
+actions:
+  - {kind: message, content: "Where did you grow up?"}
+  - {kind: message, content: "And what was the house like?"}
+evaluators:
+  - id: turn-1-names-the-town
+    type: smoke.text
+    tier: smoke
+    scope: action
+    action_indexes: [0]
+    config: {contains_any: [Ravenmoor]}
+```
+
+Evidence keeps the event's sequence number in the whole trajectory.
+`scope: action` requires a non-empty `action_indexes`, every index must name
+an action of each case the evaluator applies to, and `action_indexes` is
+refused with any other scope. The scopes `trajectory` and `outcome` both see
+every event. A self-test of an action-scoped evaluator must give its events
+an `action_index`, or the evaluator sees none of them.
+
 A case is graded by the pack's evaluators, then the evaluators of each rule it
 targets, then its own.
 

@@ -105,7 +105,17 @@ def load_pack(
         revision=revision,
     )
     for case in cases.values():
-        pack.evaluators_for(case)
+        for evaluator in pack.evaluators_for(case):
+            outside = sorted(
+                index
+                for index in evaluator.action_indexes or []
+                if index >= len(case.actions)
+            )
+            if outside:
+                raise PackError(
+                    f"case {case.id!r} evaluator {evaluator.id!r} names action indexes "
+                    f"{outside}, but the case has {len(case.actions)} actions"
+                )
     return pack
 
 

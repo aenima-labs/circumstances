@@ -119,7 +119,7 @@ async def regrade_bundle(bundle: Path, evaluators: EvaluatorRegistry) -> dict[st
         case = pack.case(result.case_id)
         grades: list[Grade] = []
         for spec in pack.evaluators_for(case):
-            grades.append(await evaluators.get(spec.type).evaluate(spec, result.trajectory))
+            grades.append(await evaluators.grade(spec, result.trajectory))
         passed = all(grade.soft or grade.status == "pass" for grade in grades)
         trials.append(
             {

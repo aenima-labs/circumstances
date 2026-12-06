@@ -175,7 +175,7 @@ async def _run_trial(
     grades: list[Grade] = []
     for spec in pack.evaluators_for(case):
         try:
-            grade = await evaluators.get(spec.type).evaluate(spec, trajectory)
+            grade = await evaluators.grade(spec, trajectory)
         except Exception as exc:
             grade = Grade(
                 evaluator_id=spec.id,
