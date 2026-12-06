@@ -197,6 +197,16 @@ class EvaluatorSpec(ContractModel):
     config: dict[str, JSONValue] = Field(default_factory=dict)
 
     @model_validator(mode="after")
+    def action_scope_names_actions(self) -> Self:
+        if self.scope == "action" and not self.action_indexes:
+            raise ValueError("scope: action requires a non-empty action_indexes list")
+        if self.scope != "action" and self.action_indexes is not None:
+            raise ValueError("action_indexes is only allowed with scope: action")
+        if self.action_indexes is not None and any(index < 0 for index in self.action_indexes):
+            raise ValueError("action_indexes must not be negative")
+        return self
+
+    @model_validator(mode="after")
     def smoke_types_are_smoke(self) -> Self:
         if self.type.startswith("smoke.") and self.tier != "smoke":
             raise ValueError(f"{self.type} evaluators must declare tier: smoke")

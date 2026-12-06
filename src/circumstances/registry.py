@@ -6,6 +6,8 @@ import inspect
 from collections.abc import Callable
 from importlib.metadata import entry_points
 
+from circumstances.evaluators import scoped_trajectory
+from circumstances.models import EvaluatorSpec, Grade, Trajectory
 from circumstances.plugins import EvaluatorPlugin, SubjectPlugin
 
 
@@ -112,6 +114,10 @@ class EvaluatorRegistry:
             raise RegistryError(
                 f"unknown evaluator type {evaluator_type!r}; registered: {known}"
             ) from exc
+
+    async def grade(self, spec: EvaluatorSpec, trajectory: Trajectory) -> Grade:
+        """Grade a trajectory with the evaluator a spec names, within the spec's scope."""
+        return await self.get(spec.type).evaluate(spec, scoped_trajectory(spec, trajectory))
 
     def versions(self) -> dict[str, str]:
         return {name: plugin.version for name, plugin in sorted(self._plugins.items())}

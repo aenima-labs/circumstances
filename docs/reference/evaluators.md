@@ -27,6 +27,11 @@ Add your own with an evaluator plugin; see
 A grade from an evaluator marked `soft: true` is recorded but never fails the
 trial.
 
+Every evaluator reads the events of its scope: the whole trajectory, or, with
+`scope: action`, only the events of the actions it names (see
+[Grading one turn](pack-format.md#grading-one-turn)). "Everything the
+assistant said" below means everything in that scope.
+
 ## `smoke.text`
 
 Fast checks over everything the assistant said. All `message` events with

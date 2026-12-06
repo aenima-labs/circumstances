@@ -23,6 +23,26 @@ JudgeFunction = Callable[
 ]
 
 
+def scoped_trajectory(spec: EvaluatorSpec, trajectory: Trajectory) -> Trajectory:
+    """Return the part of a trajectory an evaluator is allowed to see.
+
+    An evaluator with ``scope: action`` sees only the events produced while the
+    runner executed one of its ``action_indexes``. Events keep their original
+    sequence numbers, so evidence still points into the full trajectory. Other
+    scopes see the whole trajectory.
+    """
+    if spec.scope != "action" or spec.action_indexes is None:
+        return trajectory
+    wanted = set(spec.action_indexes)
+    return trajectory.model_copy(
+        update={
+            "events": [
+                event for event in trajectory.events if event.action_index in wanted
+            ]
+        }
+    )
+
+
 def _strings(value: Any, key: str) -> list[str]:
     raw = value.get(key, [])
     if isinstance(raw, str):

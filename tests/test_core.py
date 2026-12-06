@@ -6,6 +6,7 @@ import yaml
 
 from circumstances.adapters.toy import ToySubjectPlugin
 from circumstances.artifacts import FileArtifactStore, verify_bundle
+from circumstances.errors import PackError
 from circumstances.evaluators import builtin_evaluators
 from circumstances.fetch import hash_directory, resolve_pack
 from circumstances.models import EvaluatorSpec, RunPlan
@@ -111,3 +112,88 @@ def write_yaml(path: Path, value: dict[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(yaml.safe_dump(value, sort_keys=False))
 
+
+
+def make_conversation_pack(root: Path, evaluators: list[dict[str, object]]) -> Path:
+    make_pack(root)
+    write_yaml(
+        root / "rules" / "echo" / "cases" / "basic" / "case.yaml",
+        {
+            "id": "echo/basic",
+            "title": "Two turns",
+            "targets": ["echo"],
+            "polarity": "normal",
+            "fixture": {"type": "builtin.empty"},
+            "actions": [
+                {"kind": "message", "content": "hello"},
+                {"kind": "message", "content": "goodbye"},
+            ],
+            "evaluators": evaluators,
+        },
+    )
+    return root
+
+
+def _turn(evaluator_id: str, index: int, needle: str) -> dict[str, object]:
+    return {
+        "id": evaluator_id,
+        "type": "smoke.text",
+        "tier": "smoke",
+        "scope": "action",
+        "action_indexes": [index],
+        "config": {"contains_all": [needle]},
+    }
+
+
+async def test_action_scope_grades_each_turn_on_its_own_events(tmp_path: Path) -> None:
+    pack_root = make_conversation_pack(
+        tmp_path / "pack",
+        [
+            _turn("first", 0, "Observed: hello"),
+            _turn("second", 1, "Observed: goodbye"),
+            _turn("second-sees-only-its-turn", 1, "Observed: hello"),
+            {
+                "id": "whole",
+                "type": "smoke.text",
+                "tier": "smoke",
+                "config": {"contains_all": ["Observed: hello", "Observed: goodbye"]},
+            },
+        ],
+    )
+    resolved = resolve_pack(str(pack_root))
+    pack = load_pack(resolved.path, source=resolved.source, digest=resolved.digest)
+    evaluators = EvaluatorRegistry()
+    for evaluator in builtin_evaluators():
+        evaluators.register(evaluator)
+
+    summary = await run_loaded_pack(
+        pack,
+        RunPlan(pack_ref=str(pack_root), subject="toy"),
+        subject=ToySubjectPlugin(),
+        evaluators=evaluators,
+        run_id="turns",
+    )
+
+    result = summary.results[0]
+    grades = {grade.evaluator_id: grade for grade in result.grades}
+    assert grades["first"].status == "pass"
+    assert grades["second"].status == "pass"
+    assert grades["second-sees-only-its-turn"].status == "fail"
+    assert grades["whole"].status == "pass"
+    second_turn = {
+        event.sequence for event in result.trajectory.events if event.action_index == 1
+    }
+    assert set(grades["second"].evidence[0].event_sequences) <= second_turn
+    assert grades["second"].evidence[0].event_sequences
+
+
+def test_action_scope_requires_indexes_inside_the_case(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="requires a non-empty action_indexes"):
+        EvaluatorSpec(id="bad", type="smoke.text", tier="smoke", scope="action")
+    with pytest.raises(ValueError, match="only allowed with scope: action"):
+        EvaluatorSpec(id="bad", type="smoke.text", tier="smoke", action_indexes=[0])
+
+    pack_root = make_conversation_pack(tmp_path / "pack", [_turn("late", 2, "x")])
+    resolved = resolve_pack(str(pack_root))
+    with pytest.raises(PackError, match=r"names action indexes \[2\], but the case has 2"):
+        load_pack(resolved.path, source=resolved.source, digest=resolved.digest)

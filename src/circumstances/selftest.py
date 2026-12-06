@@ -29,7 +29,7 @@ async def run_pack_selftests(
                 started_at=now,
                 finished_at=now,
             )
-            grade = await registry.get(spec.type).evaluate(spec, trajectory)
+            grade = await registry.grade(spec, trajectory)
             if grade.status != selftest.expected_status:
                 failures.append(
                     f"{case.id} evaluator {spec.id} selftest {index}: "
