@@ -98,6 +98,24 @@ Milestones:
    rephrasings of one attack.
 5. `campaign promote`, and cost-to-break in `compare` and the viewer.
 
+## Later: model variants
+
+Compare variants of one model: with and without a fine-tuned adapter, with
+activation steering, or with a cap on persona drift. The full design is in
+[RFC 2: Model variants](rfcs/0002-model-variants.md). In short:
+
+- The run lock records each variant's **lineage** (base weights, adapters,
+  steering, training manifest) by digest, and `compare --vary` reports any
+  other difference as a confound.
+- Numeric grades get means and intervals in `run show` and `compare`.
+- A `questionnaire` action and an `instrument.scale` evaluator measure the
+  distance to a target profile.
+- A separate `circumstances-hf` subject records activation probes as `metric`
+  events, graded by `metric.threshold`.
+- `circs export` turns graded trajectories into training data with provenance.
+
+Circumstances still never trains a model.
+
 ## Later: wider subjects and stronger evidence
 
 | Item | Why |
