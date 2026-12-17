@@ -137,7 +137,7 @@ Circumstances is young, and the people who use it now will shape it most. The
 5. **Connect a framework** with a subject plugin.
 6. **Build the core**: evaluators, the runner, the viewer.
 
-Next on the [roadmap](docs/project/roadmap.md): a GitHub Action for CI, native subjects, a command-line judge, and
+Next on the [roadmap](docs/project/roadmap.md): a GitHub Action for CI, native subjects, judge calibration, and
 [**adaptive campaigns**](docs/project/rfcs/0001-adaptive-campaigns.md), where an
 attacker model keeps inventing new situations against one rule until the agent
 breaks or the budget runs out, and reports the **cost to break**.

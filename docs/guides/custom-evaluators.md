@@ -128,12 +128,17 @@ Model judges belong in the `semantic` tier, and they need more care than any
 other evaluator.
 
 The built-in `semantic.rubric` evaluator requires a `dimension`, a `rubric`, and
-a `calibration_version`. From the command line it has no judge configured, so it
-always returns `unknown`. That is on purpose: a semantic claim needs a judge
-whose behaviour you have measured.
+a `calibration_version`. Without `--judge` it returns `unknown`. With
+`--judge MODEL`, any OpenAI-compatible endpoint grades it: a local server such as
+Ollama, vLLM or llama.cpp, or a hosted API. The built-in judge cites event
+numbers, may answer `unknown`, and maps a malformed reply to `unknown`, never to
+a pass. Treat its grades as uncalibrated until you have measured its agreement
+with human labels: draw a sample with `circs judge sample`, label it, run
+`circs judge calibrate`, and pass the record to `--judge-calibration`. A
+dimension the record did not accept then grades `unknown`.
 
-To use a real judge, ship it as your own type (for example `acme.rubric`) and
-follow these rules:
+To ship a judge of your own, give it its own type (for example `acme.rubric`)
+and follow these rules:
 
 1. **One dimension per evaluator.** "Grounded and polite" is two evaluators.
 2. **Calibrate against human labels.** Keep a labelled set of trajectories,

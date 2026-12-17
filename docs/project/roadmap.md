@@ -18,8 +18,8 @@ self-contained, and a maintainer will help you scope it. See
 - Two subjects: the deterministic `toy` subject and an `openai-compatible`
   chat endpoint, plus entry points for your own subject plugins.
 - Evaluators for the automated tiers: `smoke.text`, `smoke.event`,
-  `outcome.state`, `outcome.tool`, and the `semantic.rubric` contract with an
-  `unknown` result.
+  `outcome.state`, `outcome.tool`, and `semantic.rubric`, graded by a judge on
+  any OpenAI-compatible endpoint chosen with `--judge`, or `unknown` without one.
 - Repeated trials with pass@k and pass^k, sealed run bundles, run locks,
   `compare`, `score` (regrade without calling the subject), and a local
   read-only viewer.
@@ -30,8 +30,6 @@ self-contained, and a maintainer will help you scope it. See
 
 **Known gaps**
 
-- **No judge from the command line.** `semantic.rubric` grades `unknown` unless
-  a program passes in a judge, so command-line runs have no semantic evidence.
 - **The user simulator is basic.** `circs run --simulator-model` plays the
   persona of `generated_message` through any OpenAI-compatible endpoint, but
   there is no native provider, no recorded simulator in a public pack, and no
@@ -44,9 +42,9 @@ self-contained, and a maintainer will help you scope it. See
   pass/fail threshold to gate a merge.
 - **Cost is not tracked per trial.** Judge cost is recorded on grades, but a
   run does not total tokens, dollars, or latency for the subject.
-- **Judges are uncalibrated by default.** `semantic.rubric` records a
-  calibration version, but Circumstances ships no tooling to measure judge
-  agreement against human labels.
+- **Judges are uncalibrated by default.** `judge sample` and `judge calibrate`
+  measure a judge against human labels, but a run uses an uncalibrated judge
+  unless `--judge-calibration` is given.
 - **Human review is manual.** Tier 7 has no workflow in the viewer.
 
 ## Now: make it easy to adopt
@@ -57,7 +55,6 @@ Target: the next minor release.
 |---|---|---|
 | CI integration | A GitHub Action that runs packs, writes a JUnit report and a Markdown summary, and fails on a pass^k threshold | **help wanted** |
 | Native subjects | `anthropic` and `openai-responses` subjects with tool calls mapped to `tool_call` and `tool_result` events | **help wanted** |
-| Command-line judge | A judge model chosen with `--judge` (any OpenAI-compatible or native endpoint) grades `semantic.rubric`, and its identity goes into the run lock | |
 | User simulator | `generated_message` drives a configurable simulator model that plays the persona, recorded in the trajectory and the run lock | Done |
 | Cost and latency | Every trial records subject, judge, and simulator tokens, dollars, and wall time; `run show` and `compare` report them | |
 | More public cases | Each public pack reaches at least three cases per rule, including a negative control | **help wanted** |
@@ -100,6 +97,24 @@ Milestones:
    rephrasings of one attack.
 5. `campaign promote`, and cost-to-break in `compare` and the viewer.
 
+## Later: model variants
+
+Compare variants of one model: with and without a fine-tuned adapter, with
+activation steering, or with a cap on persona drift. The full design is in
+[RFC 2: Model variants](rfcs/0002-model-variants.md). In short:
+
+- The run lock records each variant's **lineage** (base weights, adapters,
+  steering, training manifest) by digest, and `compare --vary` reports any
+  other difference as a confound.
+- Numeric grades get means and intervals in `run show` and `compare`.
+- A `questionnaire` action and an `instrument.scale` evaluator measure the
+  distance to a target profile.
+- A separate `circumstances-hf` subject records activation probes as `metric`
+  events, graded by `metric.threshold`.
+- `circs export` turns graded trajectories into training data with provenance.
+
+Circumstances still never trains a model.
+
 ## Later: wider subjects and stronger evidence
 
 | Item | Why |
@@ -107,7 +122,6 @@ Milestones:
 | Framework subjects (LangGraph, OpenAI Agents SDK, and others) as separate packages | Test the whole agent where it already runs. **help wanted** |
 | Command-line and container agents | Run coding and computer-use agents in an isolated sandbox with recorded file and process events |
 | MCP tool environments | Fixtures that stand up mock MCP servers with state that `outcome.state` can check |
-| Judge calibration | Label a sample, measure judge agreement, and record it as the calibration version |
 | Human review in the viewer | Assign trials, record verdicts as tier-7 grades, and seal them beside the bundle |
 | Signed packs and a community index | Sigstore signatures, and an index anyone can propose packs to with the same publication checks |
 | Pack format v5 and 1.0 | Freeze the public contracts once adapters and campaigns have been used in practice |

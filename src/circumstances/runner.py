@@ -38,6 +38,7 @@ async def run_loaded_pack(
     subject: SubjectPlugin,
     evaluators: EvaluatorRegistry,
     run_id: str | None = None,
+    models: dict[str, str] | None = None,
     simulator: UserSimulator | None = None,
 ) -> RunSummary:
     """Run a pack against a subject.
@@ -45,6 +46,7 @@ async def run_loaded_pack(
     With a ``simulator``, every ``generated_message`` action is written by the
     simulator from the conversation so far and reaches the subject as a plain
     user message, so the subject needs no ``message.generated`` capability.
+    ``models`` adds operator-chosen models, such as a judge, to the lock.
     """
     missing = sorted(
         set(pack.manifest.required_capabilities)
@@ -102,6 +104,7 @@ async def run_loaded_pack(
             models={
                 **subject.descriptor.models,
                 **({"simulator": simulator.model} if simulator is not None else {}),
+                **(models or {}),
             },
             fixture_digests={
                 case.id: case.fixture.digest

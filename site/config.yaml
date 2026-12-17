@@ -66,4 +66,5 @@ nav:
       - {src: CODE_OF_CONDUCT.md, url: docs/project/code-of-conduct/}
       - docs/project/roadmap.md
       - {src: docs/project/rfcs/0001-adaptive-campaigns.md, title: "RFC 1: Adaptive campaigns"}
+      - {src: docs/project/rfcs/0002-model-variants.md, title: "RFC 2: Model variants"}
       - docs/project/history.md
