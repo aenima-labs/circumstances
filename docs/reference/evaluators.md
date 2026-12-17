@@ -141,11 +141,10 @@ One rubric dimension, scored by a judge.
 | `rubric` | string, *required* |
 | `calibration_version` | string, *required* |
 
-With no judge configured, which is always the case from the command line, the
-grade is `unknown` with the reasoning "no calibrated semantic judge
-configured". This keeps an uncalibrated judge from turning into a claim. Mark
+With no judge configured (no `--judge` on the command line), the grade is
+`unknown` with the reasoning "no calibrated semantic judge configured". This keeps an uncalibrated judge from turning into a claim. Mark
 the evaluator `soft: true` if you want the pack to run end to end while the
 judge is pending.
 
-When a judge is supplied in code, the grade's `evaluator_version` becomes
+With `--judge MODEL`, or a judge supplied in code, the grade's `evaluator_version` becomes
 `1:<calibration_version>` and it records the judge's `model` and `cost`.

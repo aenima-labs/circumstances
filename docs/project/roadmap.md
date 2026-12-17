@@ -18,8 +18,8 @@ self-contained, and a maintainer will help you scope it. See
 - Two subjects: the deterministic `toy` subject and an `openai-compatible`
   chat endpoint, plus entry points for your own subject plugins.
 - Evaluators for the automated tiers: `smoke.text`, `smoke.event`,
-  `outcome.state`, `outcome.tool`, and the `semantic.rubric` contract with an
-  `unknown` result.
+  `outcome.state`, `outcome.tool`, and `semantic.rubric`, graded by a judge on
+  any OpenAI-compatible endpoint chosen with `--judge`, or `unknown` without one.
 - Repeated trials with pass@k and pass^k, sealed run bundles, run locks,
   `compare`, `score` (regrade without calling the subject), and a local
   read-only viewer.
@@ -30,8 +30,6 @@ self-contained, and a maintainer will help you scope it. See
 
 **Known gaps**
 
-- **No judge from the command line.** `semantic.rubric` grades `unknown` unless
-  a program passes in a judge, so command-line runs have no semantic evidence.
 - **`generated_message` is not generated.** The built-in subjects send its
   `prompt` as a literal message. No user simulator plays the persona yet.
 - **`wait` is skipped.** The built-in subjects record a skipped wait instead of
@@ -55,7 +53,6 @@ Target: the next minor release.
 |---|---|---|
 | CI integration | A GitHub Action that runs packs, writes a JUnit report and a Markdown summary, and fails on a pass^k threshold | **help wanted** |
 | Native subjects | `anthropic` and `openai-responses` subjects with tool calls mapped to `tool_call` and `tool_result` events | **help wanted** |
-| Command-line judge | A judge model chosen with `--judge` (any OpenAI-compatible or native endpoint) grades `semantic.rubric`, and its identity goes into the run lock | |
 | User simulator | `generated_message` drives a configurable simulator model that plays the persona, recorded in the trajectory and the run lock | |
 | Cost and latency | Every trial records subject, judge, and simulator tokens, dollars, and wall time; `run show` and `compare` report them | |
 | More public cases | Each public pack reaches at least three cases per rule, including a negative control | **help wanted** |

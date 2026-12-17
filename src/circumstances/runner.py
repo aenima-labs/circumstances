@@ -32,7 +32,9 @@ async def run_loaded_pack(
     subject: SubjectPlugin,
     evaluators: EvaluatorRegistry,
     run_id: str | None = None,
+    models: dict[str, str] | None = None,
 ) -> RunSummary:
+    """Run a pack. ``models`` adds operator-chosen models, such as a judge, to the lock."""
     missing = sorted(
         set(pack.manifest.required_capabilities) - set(subject.descriptor.capabilities)
     )
@@ -83,7 +85,7 @@ async def run_loaded_pack(
             pack_revision=pack.revision,
             subject=subject.descriptor,
             evaluator_versions=evaluators.versions(),
-            models=subject.descriptor.models,
+            models={**subject.descriptor.models, **(models or {})},
             fixture_digests={
                 case.id: case.fixture.digest
                 for case in selected

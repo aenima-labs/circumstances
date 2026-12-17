@@ -95,7 +95,12 @@ def compare_bundles(left: Path, right: Path) -> dict[str, object]:
     }
 
 
-async def regrade_bundle(bundle: Path, evaluators: EvaluatorRegistry) -> dict[str, object]:
+async def regrade_bundle(
+    bundle: Path,
+    evaluators: EvaluatorRegistry,
+    *,
+    models: dict[str, str] | None = None,
+) -> dict[str, object]:
     """Grade stored trajectories again and write a record beside the bundle.
 
     The sealed directory, including trial events, is not modified.
@@ -137,13 +142,14 @@ async def regrade_bundle(bundle: Path, evaluators: EvaluatorRegistry) -> dict[st
         "bundle_seal": seal,
         "graded_at": datetime.now(UTC).isoformat(),
         "evaluator_versions": evaluators.versions(),
+        "models": dict(models or {}),
         "passed": all(trial["passed"] for trial in trials) if trials else False,
         "trials": trials,
     }
     destination_dir = bundle.parent / f"{bundle.name}.regrades"
     destination_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-    versions = json.dumps(evaluators.versions(), sort_keys=True)
+    versions = json.dumps([evaluators.versions(), models or {}], sort_keys=True)
     suffix = hashlib.sha256(versions.encode()).hexdigest()[:12]
     destination = destination_dir / f"{stamp}-{suffix}.json"
     destination.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n")

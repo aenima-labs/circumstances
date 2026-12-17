@@ -97,6 +97,7 @@ circs run <pack> [--subject ID] [--model NAME] [--case ID]…
                          [--repetitions N] [--concurrency N]
                          [--retention purge|artifacts|preserve]
                          [--results DIR] [--trust LEVEL] [--digest SHA256]
+                         [--judge MODEL] [--judge-base-url URL]
 ```
 
 | Option | Default | Description |
@@ -110,6 +111,11 @@ circs run <pack> [--subject ID] [--model NAME] [--case ID]…
 | `--results` | `results` | Directory for sealed bundles |
 | `--trust` | `local` | Trust level for resolution |
 | `--digest` | — | Expected pack digest |
+| `--judge` | — | Model that grades `semantic.rubric`; without it those grades are `unknown` |
+| `--judge-base-url` | `$CIRCUMSTANCES_JUDGE_BASE_URL`, else `http://127.0.0.1:11434/v1` | OpenAI-compatible endpoint of the judge. `$CIRCUMSTANCES_JUDGE_API_KEY` is sent as a bearer token if set |
+
+The judge's model, prompt version, temperature and seed go into the run lock
+under `models`. The endpoint URL does not.
 
 Prints `run_id`, `passed`, `trials`, `trials_passed`, and `bundle`.
 
@@ -145,12 +151,14 @@ statistics. See [Compare and regrade runs](../guides/comparing-and-regrading.md)
 ### `run score`
 
 ```text
-circs run score <bundle> [--results DIR]
+circs run score <bundle> [--results DIR] [--judge MODEL] [--judge-base-url URL]
 ```
 
 Verifies the bundle, grades its stored trajectories with the installed
 evaluators, and writes `<bundle>.regrades/<stamp>-<hash>.json`. Does not call
-the subject or modify the bundle. Exits 1 if any regraded trial fails.
+the subject or modify the bundle. With `--judge`, `semantic.rubric` is graded
+by that judge and its identity is written to the record under `models`. Exits 1
+if any regraded trial fails.
 
 ### `verify-bundle`
 

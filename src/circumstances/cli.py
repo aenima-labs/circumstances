@@ -20,6 +20,7 @@ from circumstances.bundles import (
 from circumstances.errors import CircumstancesError
 from circumstances.evaluators import builtin_evaluators
 from circumstances.fetch import ResolvedPack, ResolverPolicy, resolve_pack
+from circumstances.judge import DEFAULT_BASE_URL, OpenAICompatibleJudge
 from circumstances.migration import migrate_gears_v3
 from circumstances.models import RunPlan, TrustLevel
 from circumstances.pack import lint_pack, load_pack
@@ -105,6 +106,7 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--concurrency", type=int, default=1)
     run.add_argument("--retention", choices=["purge", "artifacts", "preserve"], default="artifacts")
     run.add_argument("--results", default="results")
+    _judge_arguments(run)
     _resolution_options(run)
 
     migrate = subparsers.add_parser("migrate-pack", help="convert Gears schema v3 to v4")
@@ -175,6 +177,7 @@ def _run_admin(argv: list[str]) -> int:
     score = commands.add_parser("score", help="regrade a sealed bundle without calling the subject")
     score.add_argument("bundle")
     score.add_argument("--results", default="results")
+    _judge_arguments(score)
     args = parser.parse_args(argv)
     results = Path(args.results)
     if args.command == "list":
@@ -191,11 +194,41 @@ def _run_admin(argv: list[str]) -> int:
             )
         )
         return 0
-    report = asyncio.run(
-        regrade_bundle(resolve_bundle(args.bundle, results), _evaluator_registry())
-    )
+    report = asyncio.run(_score(resolve_bundle(args.bundle, results), args))
     _print(report)
     return 0 if report["passed"] else 1
+
+
+async def _score(bundle: Path, args: argparse.Namespace) -> dict[str, object]:
+    judge = _judge(args)
+    try:
+        return await regrade_bundle(
+            bundle,
+            _evaluator_registry(judge),
+            models=judge.identity() if judge else None,
+        )
+    finally:
+        if judge:
+            await judge.aclose()
+
+
+def _judge_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--judge",
+        metavar="MODEL",
+        help="grade semantic.rubric with this model on an OpenAI-compatible endpoint",
+    )
+    parser.add_argument(
+        "--judge-base-url",
+        metavar="URL",
+        help=f"judge endpoint (default: $CIRCUMSTANCES_JUDGE_BASE_URL or {DEFAULT_BASE_URL})",
+    )
+
+
+def _judge(args: argparse.Namespace) -> OpenAICompatibleJudge | None:
+    if not args.judge:
+        return None
+    return OpenAICompatibleJudge(args.judge, base_url=args.judge_base_url)
 
 
 def _pack(args: argparse.Namespace) -> int:
@@ -346,21 +379,26 @@ async def _execute(args: argparse.Namespace) -> int:
     )
     subject = _subject_registry().create(args.subject, model=args.model)
     lint_pack(pack, subject_capabilities=set(subject.descriptor.capabilities))
-    registry = _evaluator_registry()
-    summary = await run_loaded_pack(
-        pack,
-        RunPlan(
-            pack_ref=args.pack,
-            case_ids=args.case or None,
-            subject=args.subject,
-            repetitions=args.repetitions,
-            concurrency=args.concurrency,
-            retention=args.retention,
-            trust=args.trust,
-        ),
-        subject=subject,
-        evaluators=registry,
-    )
+    judge = _judge(args)
+    try:
+        summary = await run_loaded_pack(
+            pack,
+            RunPlan(
+                pack_ref=args.pack,
+                case_ids=args.case or None,
+                subject=args.subject,
+                repetitions=args.repetitions,
+                concurrency=args.concurrency,
+                retention=args.retention,
+                trust=args.trust,
+            ),
+            subject=subject,
+            evaluators=_evaluator_registry(judge),
+            models=judge.identity() if judge else None,
+        )
+    finally:
+        if judge:
+            await judge.aclose()
     files = {
         path.relative_to(pack.root).as_posix(): path.read_bytes()
         for path in pack.root.rglob("*")
@@ -411,9 +449,9 @@ def _subject_listing() -> dict[str, object]:
     return {"subjects": subjects}
 
 
-def _evaluator_registry() -> EvaluatorRegistry:
+def _evaluator_registry(judge: OpenAICompatibleJudge | None = None) -> EvaluatorRegistry:
     registry = EvaluatorRegistry()
-    for evaluator in builtin_evaluators():
+    for evaluator in builtin_evaluators(judge=judge):
         registry.register(evaluator)
     registry.load_entry_points()
     return registry
