@@ -1,6 +1,6 @@
 # RFC 2: Model variants
 
-- Status: **proposed**. Discuss it in a GitHub issue labelled `rfc`.
+- Status: **accepted** on 17 December 2026. Discussion: issue #40.
 - Affects: run lock (additive), run bundles, evaluators, command line, a new
   subject package. Pack format: one additive action.
 - Roadmap: [Later: model variants](../roadmap.md#later-model-variants).
