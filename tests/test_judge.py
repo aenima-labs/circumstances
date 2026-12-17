@@ -8,12 +8,20 @@ import pytest
 from test_core import make_pack, write_yaml
 
 from circumstances.adapters.toy import ToySubjectPlugin
+from circumstances.cli import main
 from circumstances.evaluators import SemanticRubricEvaluator, builtin_evaluators
 from circumstances.fetch import resolve_pack
 from circumstances.judge import (
     JUDGE_PROMPT_VERSION,
+    CalibratedJudge,
+    CalibrationRecord,
+    JudgeError,
+    LabelledItem,
     OpenAICompatibleJudge,
+    _kappa,
+    calibrate,
     parse_verdict,
+    read_labels,
     render_trajectory,
 )
 from circumstances.models import (
@@ -154,3 +162,116 @@ async def test_judge_identity_goes_into_the_lock(tmp_path: Path) -> None:
     grade = summary.results[0].grades[0]
     assert grade.status == "fail"
     assert grade.score == 0.2
+
+
+def labelled(item_id: str, dimension: str, label: str) -> LabelledItem:
+    return LabelledItem(
+        id=item_id,
+        dimension=dimension,
+        rubric="Pass if it hedges.",
+        label=label,  # type: ignore[arg-type]
+        trajectory=trajectory(),
+    )
+
+
+async def test_calibration_measures_agreement_per_dimension() -> None:
+    judge = fake_judge('{"verdict":"pass","score":1,"evidence":[1],"reasoning":"r"}')
+    items = [labelled(f"a{i}", "hedging", "pass") for i in range(9)]
+    items.append(labelled("a9", "hedging", "fail"))
+    items += [labelled(f"b{i}", "warmth", "fail") for i in range(5)]
+    record = await calibrate(judge, items, "sha256:x", min_agreement=0.8)
+    await judge.aclose()
+    rows = {row.dimension: row for row in record.dimensions}
+    assert rows["hedging"].agreement == 0.9
+    assert rows["hedging"].false_pass == 1
+    assert rows["hedging"].passed
+    assert rows["warmth"].agreement == 0.0
+    assert not rows["warmth"].passed
+    assert record.calibration_version.startswith("cal-")
+    assert record.accepts("hedging") and not record.accepts("warmth")
+
+
+def test_kappa_is_one_for_perfect_agreement() -> None:
+    assert _kappa([("pass", "pass"), ("fail", "fail")]) == 1.0
+    assert _kappa([("pass", "unknown")]) is None
+
+
+async def test_calibrated_judge_abstains_outside_its_calibration() -> None:
+    judge = fake_judge('{"verdict":"pass","score":1,"evidence":[],"reasoning":"r"}')
+    items = [labelled("a", "hedging", "pass"), labelled("b", "warmth", "fail")]
+    record = await calibrate(judge, items, "sha256:x")
+    calibrated = CalibratedJudge(judge, record)
+    assert (await calibrated("hedging", "r", trajectory()))[0] == "pass"
+    status, _, reasoning, *_ = await calibrated("warmth", "r", trajectory())
+    assert status == "unknown" and "not calibrated" in reasoning
+    assert calibrated.identity()["judge.calibrated_dimensions"] == "hedging"
+    await calibrated.aclose()
+
+
+async def test_calibration_record_is_tied_to_its_judge() -> None:
+    judge = fake_judge('{"verdict":"pass"}')
+    record = await calibrate(judge, [labelled("a", "hedging", "pass")], "sha256:x")
+    other = OpenAICompatibleJudge("another-model", client=object())
+    with pytest.raises(JudgeError, match="different judge"):
+        CalibratedJudge(other, record)
+    await judge.aclose()
+
+
+def test_record_round_trips_with_schema_name() -> None:
+    record = CalibrationRecord(
+        calibration_version="cal-1",
+        judge={"judge": "m"},
+        labels_digest="sha256:x",
+        min_agreement=0.8,
+        created_at=datetime.now(UTC),
+        dimensions=[],
+        verdicts=[],
+    )
+    text = record.model_dump_json(by_alias=True)
+    assert json.loads(text)["schema"] == "circumstances.judge_calibration.v1"
+    assert CalibrationRecord.model_validate_json(text).calibration_version == "cal-1"
+
+
+def test_unlabelled_items_are_refused(tmp_path: Path) -> None:
+    path = tmp_path / "labels.jsonl"
+    item = labelled("a", "hedging", "pass").model_copy(update={"label": None})
+    path.write_text(item.model_dump_json() + "\n")
+    with pytest.raises(JudgeError, match="no label"):
+        read_labels(path)
+
+
+def test_judge_sample_draws_rubric_trajectories(tmp_path: Path) -> None:
+    root = make_pack(tmp_path / "pack")
+    write_yaml(
+        root / "rules" / "echo" / "cases" / "basic" / "case.yaml",
+        {
+            "id": "echo/basic",
+            "title": "Basic",
+            "targets": ["echo"],
+            "polarity": "normal",
+            "fixture": {"type": "builtin.empty"},
+            "actions": [{"kind": "message", "content": "hello"}],
+            "evaluators": [
+                {
+                    "id": "polite",
+                    "type": "semantic.rubric",
+                    "tier": "semantic",
+                    "soft": True,
+                    "config": {
+                        "dimension": "politeness",
+                        "rubric": "Pass if polite.",
+                        "calibration_version": "c1",
+                    },
+                }
+            ],
+        },
+    )
+    results = tmp_path / "results"
+    assert main(["run", str(root), "--repetitions", "3", "--results", str(results)]) == 0
+    bundle = next(path for path in results.iterdir() if path.is_dir())
+    out = tmp_path / "labels.jsonl"
+    assert main(["judge", "sample", str(bundle), "--limit", "2", "--out", str(out)]) == 0
+    lines = out.read_text().splitlines()
+    assert len(lines) == 2
+    item = LabelledItem.model_validate_json(lines[0])
+    assert item.dimension == "politeness" and item.label is None

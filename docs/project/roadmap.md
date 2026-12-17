@@ -40,9 +40,9 @@ self-contained, and a maintainer will help you scope it. See
   pass/fail threshold to gate a merge.
 - **Cost is not tracked per trial.** Judge cost is recorded on grades, but a
   run does not total tokens, dollars, or latency for the subject.
-- **Judges are uncalibrated by default.** `semantic.rubric` records a
-  calibration version, but Circumstances ships no tooling to measure judge
-  agreement against human labels.
+- **Judges are uncalibrated by default.** `judge sample` and `judge calibrate`
+  measure a judge against human labels, but a run uses an uncalibrated judge
+  unless `--judge-calibration` is given.
 - **Human review is manual.** Tier 7 has no workflow in the viewer.
 
 ## Now: make it easy to adopt
@@ -120,7 +120,6 @@ Circumstances still never trains a model.
 | Framework subjects (LangGraph, OpenAI Agents SDK, and others) as separate packages | Test the whole agent where it already runs. **help wanted** |
 | Command-line and container agents | Run coding and computer-use agents in an isolated sandbox with recorded file and process events |
 | MCP tool environments | Fixtures that stand up mock MCP servers with state that `outcome.state` can check |
-| Judge calibration | Label a sample, measure judge agreement, and record it as the calibration version |
 | Human review in the viewer | Assign trials, record verdicts as tier-7 grades, and seal them beside the bundle |
 | Signed packs and a community index | Sigstore signatures, and an index anyone can propose packs to with the same publication checks |
 | Pack format v5 and 1.0 | Freeze the public contracts once adapters and campaigns have been used in practice |

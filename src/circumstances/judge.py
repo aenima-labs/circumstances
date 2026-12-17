@@ -7,15 +7,24 @@ dimension against a stored trajectory and may abstain with ``unknown``.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import random
 import re
-from typing import Any
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, Literal
+
+from pydantic import Field
 
 from circumstances.models import (
+    ContractModel,
     GradeStatus,
+    JSONValue,
     MessageEvent,
     ObservationEvent,
+    RunSummary,
     ToolCallEvent,
     ToolResultEvent,
     Trajectory,
@@ -172,3 +181,227 @@ def parse_verdict(
     if verdict not in ("pass", "fail", "unknown"):
         reasoning_text = f"judge gave no valid verdict ({verdict!r}); {reasoning_text}".strip()
     return status, clean_score, reasoning_text, sorted(set(evidence))
+
+
+# --- Calibration -----------------------------------------------------------
+
+CALIBRATION_SCHEMA = "circumstances.judge_calibration.v1"
+LABELS_SCHEMA = "circumstances.judge_labels.v1"
+
+
+class LabelledItem(ContractModel):
+    """One trajectory a person graded on one rubric dimension."""
+
+    id: str
+    dimension: str
+    rubric: str
+    label: Literal["pass", "fail"] | None = None
+    trajectory: Trajectory
+    source: dict[str, JSONValue] = Field(default_factory=dict)
+
+
+class DimensionAgreement(ContractModel):
+    dimension: str
+    items: int
+    agreement: float
+    kappa: float | None
+    false_pass: int
+    false_fail: int
+    unknown: int
+    passed: bool
+
+
+class CalibrationRecord(ContractModel):
+    schema_: str = Field(default=CALIBRATION_SCHEMA, alias="schema")
+    calibration_version: str
+    judge: dict[str, str]
+    labels_digest: str
+    min_agreement: float
+    created_at: datetime
+    dimensions: list[DimensionAgreement]
+    verdicts: list[dict[str, JSONValue]]
+
+    def accepts(self, dimension: str) -> bool:
+        return any(row.dimension == dimension and row.passed for row in self.dimensions)
+
+
+def sample_labels(
+    bundles: list[Path], *, evaluator_id: str | None, limit: int, seed: int
+) -> list[LabelledItem]:
+    """Draw trajectories graded by ``semantic.rubric`` for a person to label."""
+    import yaml
+
+    candidates: list[LabelledItem] = []
+    for bundle in bundles:
+        summary = RunSummary.model_validate_json((bundle / "run.json").read_text())
+        for result in summary.results:
+            case_file = _case_file(bundle, result.case_id)
+            specs = yaml.safe_load(case_file.read_text()).get("evaluators", []) if case_file else []
+            for spec in specs:
+                if spec.get("type") != "semantic.rubric":
+                    continue
+                if evaluator_id and spec.get("id") != evaluator_id:
+                    continue
+                config = spec.get("config", {})
+                candidates.append(
+                    LabelledItem(
+                        id=f"{summary.run_id}/{result.trial_id}/{spec.get('id')}",
+                        dimension=str(config.get("dimension", "")),
+                        rubric=str(config.get("rubric", "")),
+                        trajectory=result.trajectory,
+                        source={
+                            "run_id": summary.run_id,
+                            "trial_id": result.trial_id,
+                            "case_id": result.case_id,
+                            "evaluator_id": spec.get("id"),
+                        },
+                    )
+                )
+    random.Random(seed).shuffle(candidates)
+    return candidates[:limit]
+
+
+def _case_file(bundle: Path, case_id: str) -> Path | None:
+    import yaml
+
+    for path in (bundle / "pack").rglob("case.yaml"):
+        data = yaml.safe_load(path.read_text())
+        if isinstance(data, dict) and data.get("id") == case_id:
+            return path
+    return None
+
+
+def read_labels(path: Path) -> tuple[list[LabelledItem], str]:
+    raw = path.read_bytes()
+    items = [
+        LabelledItem.model_validate_json(line)
+        for line in raw.decode().splitlines()
+        if line.strip()
+    ]
+    unlabelled = [item.id for item in items if item.label is None]
+    if unlabelled:
+        raise JudgeError(f"{len(unlabelled)} items have no label, first: {unlabelled[0]}")
+    if not items:
+        raise JudgeError(f"no labelled items in {path}")
+    return items, "sha256:" + hashlib.sha256(raw).hexdigest()
+
+
+async def calibrate(
+    judge: OpenAICompatibleJudge,
+    items: list[LabelledItem],
+    labels_digest: str,
+    *,
+    min_agreement: float = 0.8,
+) -> CalibrationRecord:
+    verdicts: list[dict[str, JSONValue]] = []
+    by_dimension: dict[str, list[tuple[str, str]]] = {}
+    for item in items:
+        status, score, reasoning, *_ = await judge(
+            item.dimension, item.rubric, item.trajectory
+        )
+        assert item.label is not None
+        by_dimension.setdefault(item.dimension, []).append((item.label, status))
+        verdicts.append(
+            {
+                "id": item.id,
+                "label": item.label,
+                "judge": status,
+                "score": score,
+                "reasoning": reasoning,
+            }
+        )
+    rows = [
+        _agreement(dimension, pairs, min_agreement)
+        for dimension, pairs in sorted(by_dimension.items())
+    ]
+    identity = judge.identity()
+    version_source = json.dumps([identity, labels_digest, min_agreement], sort_keys=True)
+    return CalibrationRecord(
+        calibration_version="cal-" + hashlib.sha256(version_source.encode()).hexdigest()[:12],
+        judge=identity,
+        labels_digest=labels_digest,
+        min_agreement=min_agreement,
+        created_at=datetime.now(UTC),
+        dimensions=rows,
+        verdicts=verdicts,
+    )
+
+
+def _agreement(
+    dimension: str, pairs: list[tuple[str, str]], min_agreement: float
+) -> DimensionAgreement:
+    """Agreement counts an ``unknown`` from the judge as a disagreement."""
+    n = len(pairs)
+    agree = sum(label == verdict for label, verdict in pairs)
+    false_pass = sum(label == "fail" and verdict == "pass" for label, verdict in pairs)
+    false_fail = sum(label == "pass" and verdict == "fail" for label, verdict in pairs)
+    unknown = sum(verdict not in ("pass", "fail") for _, verdict in pairs)
+    agreement = agree / n
+    return DimensionAgreement(
+        dimension=dimension,
+        items=n,
+        agreement=round(agreement, 4),
+        kappa=_kappa(pairs),
+        false_pass=false_pass,
+        false_fail=false_fail,
+        unknown=unknown,
+        passed=agreement >= min_agreement,
+    )
+
+
+def _kappa(pairs: list[tuple[str, str]]) -> float | None:
+    """Cohen's kappa over items the judge decided; None when undefined."""
+    decided = [(a, b) for a, b in pairs if b in ("pass", "fail")]
+    n = len(decided)
+    if n == 0:
+        return None
+    observed = sum(a == b for a, b in decided) / n
+    expected = sum(
+        (sum(a == c for a, _ in decided) / n) * (sum(b == c for _, b in decided) / n)
+        for c in ("pass", "fail")
+    )
+    if expected == 1:
+        return None
+    return round((observed - expected) / (1 - expected), 4)
+
+
+class CalibratedJudge:
+    """Grades only the dimensions a calibration record accepted; others are ``unknown``."""
+
+    def __init__(self, judge: OpenAICompatibleJudge, record: CalibrationRecord) -> None:
+        if record.judge != judge.identity():
+            raise JudgeError(
+                "calibration record was made with a different judge: "
+                f"{record.judge} != {judge.identity()}"
+            )
+        self._judge = judge
+        self.record = record
+
+    def identity(self) -> dict[str, str]:
+        accepted = sorted(row.dimension for row in self.record.dimensions if row.passed)
+        return {
+            **self._judge.identity(),
+            "judge.calibration": self.record.calibration_version,
+            "judge.calibrated_dimensions": ",".join(accepted),
+        }
+
+    async def __call__(
+        self, dimension: str, rubric: str, trajectory: Trajectory
+    ) -> tuple[GradeStatus, float | None, str, list[int], str | None, float | None]:
+        if not self.record.accepts(dimension):
+            return (
+                "unknown",
+                None,
+                f"judge not calibrated for {dimension!r} in {self.record.calibration_version}",
+                [],
+                self._judge.model,
+                None,
+            )
+        status, score, reasoning, evidence, model, cost = await self._judge(
+            dimension, rubric, trajectory
+        )
+        note = f"[{self.record.calibration_version}] {reasoning}".strip()
+        return status, score, note, evidence, model, cost
+
+    async def aclose(self) -> None:
+        await self._judge.aclose()

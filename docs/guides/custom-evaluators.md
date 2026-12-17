@@ -133,7 +133,9 @@ a `calibration_version`. Without `--judge` it returns `unknown`. With
 Ollama, vLLM or llama.cpp, or a hosted API. The built-in judge cites event
 numbers, may answer `unknown`, and maps a malformed reply to `unknown`, never to
 a pass. Treat its grades as uncalibrated until you have measured its agreement
-with human labels.
+with human labels: draw a sample with `circs judge sample`, label it, run
+`circs judge calibrate`, and pass the record to `--judge-calibration`. A
+dimension the record did not accept then grades `unknown`.
 
 To ship a judge of your own, give it its own type (for example `acme.rubric`)
 and follow these rules:

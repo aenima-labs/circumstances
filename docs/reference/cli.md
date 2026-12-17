@@ -98,6 +98,7 @@ circs run <pack> [--subject ID] [--model NAME] [--case ID]…
                          [--retention purge|artifacts|preserve]
                          [--results DIR] [--trust LEVEL] [--digest SHA256]
                          [--judge MODEL] [--judge-base-url URL]
+                         [--judge-calibration FILE]
 ```
 
 | Option | Default | Description |
@@ -112,6 +113,7 @@ circs run <pack> [--subject ID] [--model NAME] [--case ID]…
 | `--trust` | `local` | Trust level for resolution |
 | `--digest` | — | Expected pack digest |
 | `--judge` | — | Model that grades `semantic.rubric`; without it those grades are `unknown` |
+| `--judge-calibration` | — | Record from `judge calibrate`. Dimensions it did not accept grade `unknown`; its version goes into the lock |
 | `--judge-base-url` | `$CIRCUMSTANCES_JUDGE_BASE_URL`, else `http://127.0.0.1:11434/v1` | OpenAI-compatible endpoint of the judge. `$CIRCUMSTANCES_JUDGE_API_KEY` is sent as a bearer token if set |
 
 The judge's model, prompt version, temperature and seed go into the run lock
@@ -152,6 +154,7 @@ statistics. See [Compare and regrade runs](../guides/comparing-and-regrading.md)
 
 ```text
 circs run score <bundle> [--results DIR] [--judge MODEL] [--judge-base-url URL]
+                [--judge-calibration FILE]
 ```
 
 Verifies the bundle, grades its stored trajectories with the installed
@@ -159,6 +162,32 @@ evaluators, and writes `<bundle>.regrades/<stamp>-<hash>.json`. Does not call
 the subject or modify the bundle. With `--judge`, `semantic.rubric` is graded
 by that judge and its identity is written to the record under `models`. Exits 1
 if any regraded trial fails.
+
+## Judges
+
+### `judge sample`
+
+```text
+circs judge sample <bundle>… --out FILE [--evaluator ID] [--limit 100] [--seed 0]
+```
+
+Draws up to `--limit` trajectories graded by `semantic.rubric` from the
+bundles, in a seeded random order, and writes them as JSON Lines with
+`"label": null`. A person replaces each `null` with `"pass"` or `"fail"`.
+
+### `judge calibrate`
+
+```text
+circs judge calibrate <labels> --judge MODEL [--judge-base-url URL]
+                      [--min-agreement 0.8] --out FILE
+```
+
+Grades every labelled item with the judge and writes a calibration record:
+per dimension, the items, agreement, Cohen's kappa, false passes, false
+fails, and `unknown` answers (which count as disagreement), plus every verdict.
+A dimension is accepted when its agreement reaches `--min-agreement`. The
+record's `calibration_version` is derived from the judge's identity, the
+labels' digest and the threshold. Exits 1 if any dimension is not accepted.
 
 ### `verify-bundle`
 

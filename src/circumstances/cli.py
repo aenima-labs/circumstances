@@ -20,7 +20,15 @@ from circumstances.bundles import (
 from circumstances.errors import CircumstancesError
 from circumstances.evaluators import builtin_evaluators
 from circumstances.fetch import ResolvedPack, ResolverPolicy, resolve_pack
-from circumstances.judge import DEFAULT_BASE_URL, OpenAICompatibleJudge
+from circumstances.judge import (
+    DEFAULT_BASE_URL,
+    CalibratedJudge,
+    CalibrationRecord,
+    OpenAICompatibleJudge,
+    calibrate,
+    read_labels,
+    sample_labels,
+)
 from circumstances.migration import migrate_gears_v3
 from circumstances.models import RunPlan, TrustLevel
 from circumstances.pack import lint_pack, load_pack
@@ -60,6 +68,8 @@ def main(argv: list[str] | None = None) -> int:
             return _verify(Path(args.bundle))
         if args.command == "pack":
             return _pack(args)
+        if args.command == "judge":
+            return asyncio.run(_judge_command(args))
         if args.command == "subjects":
             _print(_subject_listing())
             return 0
@@ -106,7 +116,7 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--concurrency", type=int, default=1)
     run.add_argument("--retention", choices=["purge", "artifacts", "preserve"], default="artifacts")
     run.add_argument("--results", default="results")
-    _judge_arguments(run)
+    _judge_options(run)
     _resolution_options(run)
 
     migrate = subparsers.add_parser("migrate-pack", help="convert Gears schema v3 to v4")
@@ -144,6 +154,24 @@ def _parser() -> argparse.ArgumentParser:
     add.add_argument("--digest")
     add.add_argument("--trust", choices=["local", "verified", "untrusted"])
 
+    judge = subparsers.add_parser("judge", help="label samples and calibrate a judge")
+    judge_commands = judge.add_subparsers(dest="judge_command", required=True)
+    sample = judge_commands.add_parser(
+        "sample", help="draw semantic.rubric trajectories from bundles for a person to label"
+    )
+    sample.add_argument("bundles", nargs="+")
+    sample.add_argument("--evaluator", help="only this semantic.rubric evaluator id")
+    sample.add_argument("--limit", type=int, default=100)
+    sample.add_argument("--seed", type=int, default=0)
+    sample.add_argument("--out", required=True, help="JSON Lines file; fill in each label")
+    calibrate_cmd = judge_commands.add_parser(
+        "calibrate", help="measure a judge's agreement with labelled items"
+    )
+    calibrate_cmd.add_argument("labels")
+    _judge_endpoint(calibrate_cmd, required=True)
+    calibrate_cmd.add_argument("--min-agreement", type=float, default=0.8)
+    calibrate_cmd.add_argument("--out", required=True, help="calibration record to write")
+
     subparsers.add_parser("subjects", help="list installed subject plugins")
 
     view = subparsers.add_parser("view", help="open a read-only local results viewer")
@@ -177,7 +205,7 @@ def _run_admin(argv: list[str]) -> int:
     score = commands.add_parser("score", help="regrade a sealed bundle without calling the subject")
     score.add_argument("bundle")
     score.add_argument("--results", default="results")
-    _judge_arguments(score)
+    _judge_options(score)
     args = parser.parse_args(argv)
     results = Path(args.results)
     if args.command == "list":
@@ -212,10 +240,11 @@ async def _score(bundle: Path, args: argparse.Namespace) -> dict[str, object]:
             await judge.aclose()
 
 
-def _judge_arguments(parser: argparse.ArgumentParser) -> None:
+def _judge_endpoint(parser: argparse.ArgumentParser, *, required: bool = False) -> None:
     parser.add_argument(
         "--judge",
         metavar="MODEL",
+        required=required,
         help="grade semantic.rubric with this model on an OpenAI-compatible endpoint",
     )
     parser.add_argument(
@@ -225,10 +254,55 @@ def _judge_arguments(parser: argparse.ArgumentParser) -> None:
     )
 
 
-def _judge(args: argparse.Namespace) -> OpenAICompatibleJudge | None:
+def _judge_options(parser: argparse.ArgumentParser) -> None:
+    _judge_endpoint(parser)
+    parser.add_argument(
+        "--judge-calibration",
+        metavar="FILE",
+        help="calibration record from `judge calibrate`; uncalibrated dimensions grade unknown",
+    )
+
+
+def _judge(args: argparse.Namespace) -> OpenAICompatibleJudge | CalibratedJudge | None:
     if not args.judge:
+        if getattr(args, "judge_calibration", None):
+            raise CircumstancesError("--judge-calibration needs --judge")
         return None
-    return OpenAICompatibleJudge(args.judge, base_url=args.judge_base_url)
+    judge = OpenAICompatibleJudge(args.judge, base_url=args.judge_base_url)
+    if getattr(args, "judge_calibration", None):
+        record = CalibrationRecord.model_validate_json(Path(args.judge_calibration).read_text())
+        return CalibratedJudge(judge, record)
+    return judge
+
+
+async def _judge_command(args: argparse.Namespace) -> int:
+    if args.judge_command == "sample":
+        items = sample_labels(
+            [Path(bundle) for bundle in args.bundles],
+            evaluator_id=args.evaluator,
+            limit=args.limit,
+            seed=args.seed,
+        )
+        Path(args.out).write_text(
+            "".join(item.model_dump_json() + "\n" for item in items)
+        )
+        _print({"items": len(items), "labels": args.out})
+        return 0
+    items, digest = read_labels(Path(args.labels))
+    judge = OpenAICompatibleJudge(args.judge, base_url=args.judge_base_url)
+    try:
+        record = await calibrate(judge, items, digest, min_agreement=args.min_agreement)
+    finally:
+        await judge.aclose()
+    Path(args.out).write_text(record.model_dump_json(by_alias=True, indent=2) + "\n")
+    _print(
+        {
+            "calibration_version": record.calibration_version,
+            "dimensions": [row.model_dump(mode="json") for row in record.dimensions],
+            "record": args.out,
+        }
+    )
+    return 0 if all(row.passed for row in record.dimensions) else 1
 
 
 def _pack(args: argparse.Namespace) -> int:
@@ -449,7 +523,9 @@ def _subject_listing() -> dict[str, object]:
     return {"subjects": subjects}
 
 
-def _evaluator_registry(judge: OpenAICompatibleJudge | None = None) -> EvaluatorRegistry:
+def _evaluator_registry(
+    judge: OpenAICompatibleJudge | CalibratedJudge | None = None,
+) -> EvaluatorRegistry:
     registry = EvaluatorRegistry()
     for evaluator in builtin_evaluators(judge=judge):
         registry.register(evaluator)
