@@ -36,7 +36,17 @@ impatient user.
 |---|---|---|
 | `prompt` | *required* | Instruction for the simulator |
 | `persona` | `null` | Who is speaking |
-| `model` | `null` | Simulator model, if the subject supports choosing one |
+| `model` | `null` | Simulator model for this turn, instead of the run's |
+
+When a run has a user simulator (`circs run --simulator-model`), the simulator
+writes the turn: it plays `persona`, follows `prompt`, and sees the
+conversation so far, so it can react to what the agent just said. The subject
+then receives an ordinary user message, and needs no `message.generated`
+capability. The trajectory records the turn first as an `observation` named
+`simulator.generated` (model, persona, prompt and the text written), and the
+run lock names the simulator model under `models.simulator`. Without a
+simulator, the subject handles the action itself; the built-in subjects send
+the prompt as written.
 
 ### `wait`
 

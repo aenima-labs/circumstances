@@ -32,8 +32,10 @@ self-contained, and a maintainer will help you scope it. See
 
 - **No judge from the command line.** `semantic.rubric` grades `unknown` unless
   a program passes in a judge, so command-line runs have no semantic evidence.
-- **`generated_message` is not generated.** The built-in subjects send its
-  `prompt` as a literal message. No user simulator plays the persona yet.
+- **The user simulator is basic.** `circs run --simulator-model` plays the
+  persona of `generated_message` through any OpenAI-compatible endpoint, but
+  there is no native provider, no recorded simulator in a public pack, and no
+  way to freeze what it wrote into a case (#38).
 - **`wait` is skipped.** The built-in subjects record a skipped wait instead of
   advancing time.
 - **Only chat endpoints.** No built-in subject drives a tool-using agent
@@ -56,7 +58,7 @@ Target: the next minor release.
 | CI integration | A GitHub Action that runs packs, writes a JUnit report and a Markdown summary, and fails on a pass^k threshold | **help wanted** |
 | Native subjects | `anthropic` and `openai-responses` subjects with tool calls mapped to `tool_call` and `tool_result` events | **help wanted** |
 | Command-line judge | A judge model chosen with `--judge` (any OpenAI-compatible or native endpoint) grades `semantic.rubric`, and its identity goes into the run lock | |
-| User simulator | `generated_message` drives a configurable simulator model that plays the persona, recorded in the trajectory and the run lock | |
+| User simulator | `generated_message` drives a configurable simulator model that plays the persona, recorded in the trajectory and the run lock | Done |
 | Cost and latency | Every trial records subject, judge, and simulator tokens, dollars, and wall time; `run show` and `compare` report them | |
 | More public cases | Each public pack reaches at least three cases per rule, including a negative control | **help wanted** |
 

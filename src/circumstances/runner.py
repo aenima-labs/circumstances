@@ -11,7 +11,10 @@ from circumstances.errors import CapabilityError
 from circumstances.models import (
     CaseSpec,
     Event,
+    GeneratedMessageAction,
     Grade,
+    MessageAction,
+    ObservationEvent,
     RunLock,
     RunPlan,
     RunSummary,
@@ -23,6 +26,9 @@ from circumstances.models import (
 from circumstances.pack import LoadedPack
 from circumstances.plugins import SubjectPlugin
 from circumstances.registry import EvaluatorRegistry
+from circumstances.simulator import SimulatorTurn, UserSimulator
+
+GENERATED_CAPABILITY = "message.generated"
 
 
 async def run_loaded_pack(
@@ -32,9 +38,18 @@ async def run_loaded_pack(
     subject: SubjectPlugin,
     evaluators: EvaluatorRegistry,
     run_id: str | None = None,
+    simulator: UserSimulator | None = None,
 ) -> RunSummary:
+    """Run a pack against a subject.
+
+    With a ``simulator``, every ``generated_message`` action is written by the
+    simulator from the conversation so far and reaches the subject as a plain
+    user message, so the subject needs no ``message.generated`` capability.
+    """
     missing = sorted(
-        set(pack.manifest.required_capabilities) - set(subject.descriptor.capabilities)
+        set(pack.manifest.required_capabilities)
+        - set(subject.descriptor.capabilities)
+        - ({GENERATED_CAPABILITY} if simulator is not None else set())
     )
     if missing:
         raise CapabilityError(f"subject {subject.descriptor.id!r} lacks capabilities: {missing}")
@@ -67,6 +82,7 @@ async def run_loaded_pack(
                 plan=plan,
                 subject=subject,
                 evaluators=evaluators,
+                simulator=simulator,
             )
 
     results = await asyncio.gather(*(execute(job) for job in jobs))
@@ -83,7 +99,10 @@ async def run_loaded_pack(
             pack_revision=pack.revision,
             subject=subject.descriptor,
             evaluator_versions=evaluators.versions(),
-            models=subject.descriptor.models,
+            models={
+                **subject.descriptor.models,
+                **({"simulator": simulator.model} if simulator is not None else {}),
+            },
             fixture_digests={
                 case.id: case.fixture.digest
                 for case in selected
@@ -103,6 +122,7 @@ async def _run_trial(
     plan: RunPlan,
     subject: SubjectPlugin,
     evaluators: EvaluatorRegistry,
+    simulator: UserSimulator | None = None,
 ) -> TrialResult:
     trial_id = f"{case.id}--{attempt}--{uuid.uuid4().hex[:10]}"
     trial = TrialSpec(
@@ -124,7 +144,29 @@ async def _run_trial(
         for action_index, action in enumerate(case.actions):
             timeout_s = min(case.timeout_s, plan.timeout_s)
             async with asyncio.timeout(timeout_s):
-                observed = await session.execute(action, timeout_s=timeout_s)
+                observed: list[Event] = []
+                if simulator is not None and isinstance(action, GeneratedMessageAction):
+                    content = await simulator.generate(
+                        SimulatorTurn(
+                            action=action,
+                            transcript=tuple(events),
+                            seed=(seed + action_index) % 2**31,
+                        )
+                    )
+                    observed.append(
+                        ObservationEvent(
+                            sequence=0,
+                            name="simulator.generated",
+                            value={
+                                "model": action.model or simulator.model,
+                                "persona": action.persona,
+                                "prompt": action.prompt,
+                                "content": content,
+                            },
+                        )
+                    )
+                    action = MessageAction(role="user", content=content)
+                observed.extend(await session.execute(action, timeout_s=timeout_s))
             for event in observed:
                 events.append(
                     event.model_copy(

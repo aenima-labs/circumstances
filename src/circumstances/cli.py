@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -24,10 +25,11 @@ from circumstances.migration import migrate_gears_v3
 from circumstances.models import RunPlan, TrustLevel
 from circumstances.pack import lint_pack, load_pack
 from circumstances.registry import EvaluatorRegistry, RegistryError, SubjectRegistry
-from circumstances.runner import run_loaded_pack
+from circumstances.runner import GENERATED_CAPABILITY, run_loaded_pack
 from circumstances.scaffold import add_case, add_rule, init_pack
 from circumstances.schema import export_schemas
 from circumstances.selftest import run_pack_selftests
+from circumstances.simulator import OpenAICompatibleSimulator
 from circumstances.sources import PackSource, cached_packs, load_index, load_project_sources
 from circumstances.view import serve
 
@@ -105,6 +107,17 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--concurrency", type=int, default=1)
     run.add_argument("--retention", choices=["purge", "artifacts", "preserve"], default="artifacts")
     run.add_argument("--results", default="results")
+    run.add_argument(
+        "--simulator-model",
+        help="model that writes generated_message turns (OpenAI-compatible endpoint); "
+        "default CIRCUMSTANCES_SIMULATOR_MODEL, else the prompt is sent as written",
+    )
+    run.add_argument(
+        "--simulator-base-url",
+        help="endpoint of the simulator model; default CIRCUMSTANCES_SIMULATOR_BASE_URL, "
+        "then CIRCUMSTANCES_OPENAI_BASE_URL",
+    )
+    run.add_argument("--simulator-temperature", type=float, default=0.7)
     _resolution_options(run)
 
     migrate = subparsers.add_parser("migrate-pack", help="convert Gears schema v3 to v4")
@@ -345,7 +358,17 @@ async def _execute(args: argparse.Namespace) -> int:
         revision=resolved.revision,
     )
     subject = _subject_registry().create(args.subject, model=args.model)
-    lint_pack(pack, subject_capabilities=set(subject.descriptor.capabilities))
+    simulator = None
+    if args.simulator_model or os.environ.get("CIRCUMSTANCES_SIMULATOR_MODEL"):
+        simulator = OpenAICompatibleSimulator(
+            model=args.simulator_model,
+            base_url=args.simulator_base_url,
+            temperature=args.simulator_temperature,
+        )
+    capabilities = set(subject.descriptor.capabilities)
+    if simulator is not None:
+        capabilities.add(GENERATED_CAPABILITY)
+    lint_pack(pack, subject_capabilities=capabilities)
     registry = _evaluator_registry()
     summary = await run_loaded_pack(
         pack,
@@ -360,6 +383,7 @@ async def _execute(args: argparse.Namespace) -> int:
         ),
         subject=subject,
         evaluators=registry,
+        simulator=simulator,
     )
     files = {
         path.relative_to(pack.root).as_posix(): path.read_bytes()
